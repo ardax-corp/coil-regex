@@ -9,6 +9,7 @@ PCRE2-backed regular expressions for coil. `src/regex.coil` binds libpcre2-8 dir
 | `src/regex.coil` | `Regex` class, `RegexError`, free functions |
 | `tests/regex.coil` | `coil test` suite |
 | `examples/regex_demo.coil` | End-to-end demo |
+| `native/Makefile` | Builds `native/libpcre2-8.a` (pinned PCRE2 release) for `coil package --link-static` |
 
 ## Test
 

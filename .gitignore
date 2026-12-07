@@ -6,3 +6,6 @@
 *.hyc
 target/
 coil.lock
+native/build/
+native/*.a
+native/PCRE2-LICENCE.md

@@ -1,6 +1,6 @@
 # coil-regex
 
-PCRE2 regular expressions for [coil](https://github.com/ardax-corp/coil-lang). `compile` a pattern into a `Regex`, then match, find, capture, split and replace with its methods. `Regex` is also a `text::Pattern`, so the coil-stdlib string methods (`contains`, `split`, `replace_all`, ...) take it. The package binds the system libpcre2-8 through FFI; there is nothing to build.
+PCRE2 regular expressions for [coil](https://github.com/ardax-corp/coil-lang). `compile` a pattern into a `Regex`, then match, find, capture, split and replace with its methods. `Regex` is also a `text::Pattern`, so the coil-stdlib string methods (`contains`, `split`, `replace_all`, ...) take it. The package binds the system libpcre2-8 through FFI; there is nothing to build. AOT executables can link PCRE2 statically instead, from `make -C native` or the prebuilt per-target libraries on the [`edge` release](https://github.com/ardax-corp/coil-regex/releases/tag/edge) ([consume.md](docs/consume.md#link-pcre2-into-an-executable)).
 
 ## Requirements
 

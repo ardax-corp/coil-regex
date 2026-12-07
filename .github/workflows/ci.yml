@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
@@ -11,6 +12,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   CI: "true"
@@ -61,3 +65,200 @@ jobs:
           out=$(cd "$RUNNER_TEMP" && "$app/regex_demo")
           echo "$out"
           test "$out" = "true,2,a->1 b->2,a|b|c"
+
+      # libpcre2-8.a (PCRE2 from its pinned release tarball) linked into the
+      # executable (`--link-static`): no libpcre2-8.so needed at run time.
+      - name: Build libpcre2-8.a
+        working-directory: coil-regex
+        run: make -C native
+
+      - name: Package demo (static libpcre2-8)
+        working-directory: coil-regex
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/pkg-static"
+          mkdir -p "$app"
+          coil package --allow-dload pcre2-8 --dload-trusted pcre2-8 \
+            --root src --root "${{ steps.coil.outputs.stdlib }}" \
+            --link-static pcre2-8=native/libpcre2-8.a -o "$app/regex_demo" examples/regex_demo.coil
+          if ldd "$app/regex_demo" | grep -q libpcre2; then
+            echo "the static regex_demo still links libpcre2-8.so" >&2
+            exit 1
+          fi
+          out=$(cd "$RUNNER_TEMP" && "$app/regex_demo")
+          echo "$out"
+          test "$out" = "true,2,a->1 b->2,a|b|c"
+
+      # The library CI built and tested, as the edge / release asset (the
+      # `publish` job below): the archive, and libpcre2-8.a on its own for a
+      # spool `static_url` (`libpcre2-8-{target}.a`).
+      - name: Package native library
+        working-directory: coil-regex
+        run: |
+          mkdir -p dist/pkg/native
+          cp native/libpcre2-8.a native/PCRE2-LICENCE.md dist/pkg/native/
+          tar -C dist/pkg -czf dist/coil-regex-native-x86_64-unknown-linux-gnu.tar.gz native
+          cp native/libpcre2-8.a dist/libpcre2-8-x86_64-unknown-linux-gnu.a
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-x86_64-unknown-linux-gnu
+          path: |
+            coil-regex/dist/*.tar.gz
+            coil-regex/dist/*.a
+          if-no-files-found: error
+          retention-days: 7
+
+  # macOS, Windows, Linux ARM64 and musl builds of libpcre2-8.a, for the
+  # edge / release assets only: pull requests build and test on Linux
+  # x86-64 alone.
+  native-release:
+    name: native (${{ matrix.id }})
+    if: github.event_name == 'push'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: macos
+            triple: aarch64-apple-darwin
+            os: macos-latest
+          - id: windows-gnu
+            triple: x86_64-pc-windows-gnu
+            os: windows-latest
+            windows: true
+          - id: linux-arm64
+            triple: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          # Built inside Alpine, for musl hosts (spool ships a musl build).
+          - id: linux-musl
+            triple: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            musl: true
+    steps:
+      - uses: actions/checkout@v4
+
+      # MinGW gcc, so the archive matches coil's windows-gnu link.
+      - name: Install deps (Windows)
+        if: matrix.windows
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            base-devel
+            bzip2
+            curl
+            mingw-w64-x86_64-toolchain
+
+      - name: Build
+        if: ${{ !matrix.windows && !matrix.musl }}
+        run: make -C native
+
+      - name: Build (musl / Alpine)
+        if: matrix.musl
+        run: |
+          docker run --rm -v "$PWD":/src -w /src alpine:3.21 sh -c '
+            set -eu
+            apk add --no-cache build-base bzip2 curl make
+            make -C native
+          '
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Build (Windows gnu)
+        if: matrix.windows
+        shell: msys2 {0}
+        run: make -C native
+
+      - name: Package native library
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f native/libpcre2-8.a
+          mkdir -p dist/pkg/native
+          cp native/libpcre2-8.a native/PCRE2-LICENCE.md dist/pkg/native/
+          tar -C dist/pkg -czf "dist/coil-regex-native-${{ matrix.triple }}.tar.gz" native
+          cp native/libpcre2-8.a "dist/libpcre2-8-${{ matrix.triple }}.a"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.triple }}
+          path: |
+            dist/*.tar.gz
+            dist/*.a
+          if-no-files-found: error
+          retention-days: 7
+
+  # libpcre2-8.a of every target (Linux x86-64 gnu from `test`, the rest
+  # from `native-release`), once all of CI is green: a push to main replaces
+  # the rolling `edge` pre-release, a v* tag gets a release of its own. Each
+  # archive unpacks `native/libpcre2-8.a` and PCRE2's licence into a
+  # coil-regex checkout; `libpcre2-8-<triple>.a` is the library alone, for a
+  # spool `static_url`. SHA256SUMS lists every asset.
+  publish:
+    name: publish (${{ github.ref_type == 'tag' && github.ref_name || 'edge' }})
+    needs: [test, native-release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NOTES: >-
+        `coil-regex-native-<triple>.tar.gz` holds `native/libpcre2-8.a`
+        (unpack it in the package root) for
+        `coil package --link-static pcre2-8=native/libpcre2-8.a`, built from
+        PCRE2 10.49 (BSD licence, `native/PCRE2-LICENCE.md`);
+        `libpcre2-8-<triple>.a` is that library alone, for a spool
+        `static_url` (`libpcre2-8-{target}.a`); `SHA256SUMS` lists every
+        asset.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum -- *.tar.gz *.a > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Update the edge release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git tag -f edge "$GITHUB_SHA"
+          git push -f origin refs/tags/edge
+          notes="Rolling pre-release of the coil-regex native library, rebuilt from main after every green CI run.
+
+          Commit: ${GITHUB_SHA}
+          Built: $(date -u '+%Y-%m-%d %H:%M UTC')
+
+          Not a stable release: the archives and this tag are replaced on every build.
+          ${NOTES}"
+          if gh release view edge >/dev/null 2>&1; then
+            gh release edit edge --prerelease --title "edge" --notes "$notes"
+          else
+            gh release create edge --prerelease --verify-tag --title "edge" --notes "$notes"
+          fi
+          gh release upload edge dist/*.tar.gz dist/*.a dist/SHA256SUMS --clobber
+          # Drop assets this build did not produce (e.g. a removed target).
+          gh release view edge --json assets -q '.assets[].name' | while read -r name; do
+            if [[ ! -e "dist/$name" ]]; then
+              gh release delete-asset edge "$name" --yes
+            fi
+          done
+
+      - name: Publish the tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --title "$tag" --notes "coil-regex $tag: ${NOTES}"
+          fi
+          gh release upload "$tag" dist/*.tar.gz dist/*.a dist/SHA256SUMS --clobber
