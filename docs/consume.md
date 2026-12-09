@@ -63,7 +63,7 @@ The interpreter (`coil run`, `coil test`) and JIT builds still load the shared l
 
 ## Prebuilt libraries
 
-Every green build of `main` replaces the assets of the [`edge` release](https://github.com/ardax-corp/coil-regex/releases/tag/edge); a `v*` tag gets a release of its own with the same assets. Each covers five targets: `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`.
+Every green build of `main` replaces the assets of the [`edge` release](https://github.com/ardax-corp/coil-regex/releases/tag/edge); a `v*` tag gets a release of its own with the same assets. Each covers six targets: `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-gnu`.
 
 | Asset | Holds |
 |-------|-------|
